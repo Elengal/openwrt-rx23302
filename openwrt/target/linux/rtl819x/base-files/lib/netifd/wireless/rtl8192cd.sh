@@ -502,7 +502,28 @@ drv_rtl8192cd_setup() {
 	}
 
 	for_each_interface "sta adhoc mesh monitor wds" rtl_unsupported_vif
+	
+	# Загрузка заводских RF-калибровок RTL8812FE (5 ГГц) из hwsetting (mtd0, H601)
+	if [ "$dev_ifname" = "wlan1" ] && [ -r /dev/mtd0 ]; then
+		local hw_magic xcap_hex xcap_val pwr_a pwr_b
+		hw_magic=$(dd if=/dev/mtd0 bs=1 skip=$((0x20000)) count=4 2>/dev/null)
+		if [ "$hw_magic" = "H601" ]; then
+			xcap_hex=$(dd if=/dev/mtd0 bs=1 skip=$((0x20a6b)) count=1 2>/dev/null | hexdump -v -e '1/1 "%02x"')
+			[ -n "$xcap_hex" ] && xcap_val=$((0x$xcap_hex)) || xcap_val=55
+			pwr_a=$(dd if=/dev/mtd0 bs=1 skip=$((0x20a9e)) count=177 2>/dev/null | hexdump -v -e '1/1 "%02x"')
+			pwr_b=$(dd if=/dev/mtd0 bs=1 skip=$((0x20b62)) count=177 2>/dev/null | hexdump -v -e '1/1 "%02x"')
+
+			rtl_apply_mib "$dev_ifname" \
+				"rfe_type=0" \
+				"xcap=$xcap_val" \
+				"disable_txpwrlmt=1" || true
+			[ -n "$pwr_a" ] && rtl_apply_mib "$dev_ifname" "pwrlevel5GHT40_1S_A=$pwr_a" || true
+			[ -n "$pwr_b" ] && rtl_apply_mib "$dev_ifname" "pwrlevel5GHT40_1S_B=$pwr_b" || true
+		fi
+	fi
+	
 	for_each_interface "ap" rtl_setup_vif
+
 
 	# RX23302/8812F: A-MSDU выключен как ОПТИМИЗАЦИЯ, не как обход бага.
 	# Замер 18.11.2026 (канон 300 МиБ, Redmi у точки): amsdu=0 быстрее в обе стороны
